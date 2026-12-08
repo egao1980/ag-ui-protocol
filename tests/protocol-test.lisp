@@ -483,6 +483,24 @@
          (ag-ui-protocol:parse-iso8601 "2026-04-20T17:00:00.123Z")))
   (ng (ag-ui-protocol:parse-iso8601 "not-a-time")))
 
+(deftest parse-iso8601-is-rfc3339
+  (ok (= (encode-universal-time 0 0 17 20 4 2026 0)
+         (ag-ui-protocol:parse-iso8601 "2026-04-20T17:00:00Z")))
+  ;; RFC 3339 needs an offset; trailing junk is refused.
+  (ng (ag-ui-protocol:parse-iso8601 "2026-04-20T17:00:00"))
+  (ng (ag-ui-protocol:parse-iso8601 "2026-04-20T17:00:00Zjunk"))
+  (ng (ag-ui-protocol:parse-iso8601 nil)))
+
+(deftest generated-ids-are-uuid-v7
+  (let ((a (ag-ui-protocol:ag-ui-message-id (ag-ui-protocol:make-ag-ui-message)))
+        (b (ag-ui-protocol:ag-ui-message-id (ag-ui-protocol:make-ag-ui-message)))
+        (i (ag-ui-protocol:interrupt-id (ag-ui-protocol:make-interrupt))))
+    (ok (string/= a b))
+    (ok (= 40 (length a)))
+    (ok (string= "msg-" (subseq a 0 4)))
+    (ok (char= #\7 (char a 18)))
+    (ok (string= "int-" (subseq i 0 4)))))
+
 (deftest pending-interrupts-block-new-input
   (let ((interrupts (list (%approval-interrupt))))
     (ok (signals (ag-ui-protocol:validate-resume-input

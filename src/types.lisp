@@ -417,10 +417,15 @@
 
 (defvar *ag-ui-backend* nil)
 
+(defun %fresh-id (prefix)
+  "\"PREFIX-\" + an RFC 9562 UUIDv7 from the secrets-protocol CSPRNG, so ids
+   do not repeat across images."
+  (concatenate 'string prefix "-" (secrets-protocol:uuid :version :v7)))
+
 (defun make-ag-ui-message (&key id role content name tool-call-id tool-calls
                              activity-type error encrypted-value)
   (%make 'ag-ui-message
-         :id (or id (format nil "msg-~a" (random (expt 36 6))))
+         :id (or id (%fresh-id "msg"))
          :role (or role "user")
          :content content :name name
          :tool-call-id tool-call-id :tool-calls tool-calls
@@ -455,7 +460,7 @@
 (defun make-interrupt (&key id reason message tool-call-id response-schema
                          expires-at metadata subagent-run-id)
   (%make 'interrupt
-         :id (or id (format nil "int-~a" (random (expt 36 8))))
+         :id (or id (%fresh-id "int"))
          :reason (or reason "input_required")
          :message message :tool-call-id tool-call-id
          :response-schema response-schema :expires-at expires-at
