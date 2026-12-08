@@ -1,10 +1,12 @@
 (defsystem "ag-ui-protocol"
-  :version "0.4.1"
+  :version "0.4.2"
   :description "CLOS AG-UI protocol — typed agent↔UI events (not JSON-RPC)"
   :author "egao1980"
   :license "MIT"
   :depends-on ("json-protocol" "json-backend-jzon" "encoding-protocol" "sse-protocol"
-               "serdes-protocol" "schema-protocol" "schema-protocol-json")
+               "serdes-protocol" "schema-protocol" "schema-protocol-json"
+               (:version "datetime-protocol" "0.5.1")
+               (:version "secrets-protocol" "0.1.3") "crypto-backend-ironclad")
   :properties (:cl-repo (:ci (:with ("dissect"))))
   :serial t
   :pathname "src"

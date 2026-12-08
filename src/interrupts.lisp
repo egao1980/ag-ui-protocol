@@ -14,45 +14,22 @@
 (defun %resume-error (rule control &rest args)
   (error 'ag-ui-resume-error :rule rule :message (apply #'format nil control args)))
 
-;;; ISO-8601 instants, only as far as expiry comparison needs. Parsing this
-;;; inline keeps a whole datetime dependency out of a wire-protocol repo.
+;;; expiresAt is an RFC 3339 instant; datetime-protocol reads it.
 
-(defun %digits (string start end)
-  (let ((n 0))
-    (loop for i from start below end
-          for ch = (char string i)
-          unless (digit-char-p ch) do (return-from %digits nil)
-            do (setf n (+ (* n 10) (digit-char-p ch))))
-    n))
+(defconstant +unix-epoch-universal-time+ 2208988800
+  "Universal time of 1970-01-01T00:00:00Z.")
 
 (defun parse-iso8601 (string)
-  "STRING as a universal time, or NIL if it is not an instant we can read.
-   Accepts YYYY-MM-DDTHH:MM:SS with optional fractional seconds and either Z or
-   a +HH:MM / -HH:MM offset."
-  (when (and (stringp string) (>= (length string) 19))
-    (let ((year (%digits string 0 4))
-          (month (%digits string 5 7))
-          (day (%digits string 8 10))
-          (hour (%digits string 11 13))
-          (minute (%digits string 14 16))
-          (second (%digits string 17 19)))
-      (when (and year month day hour minute second
-                 (<= 1 month 12) (<= 1 day 31)
-                 (<= 0 hour 23) (<= 0 minute 59) (<= 0 second 60))
-        (let* ((rest (subseq string 19))
-               (sign-pos (position-if (lambda (c) (member c '(#\+ #\-))) rest))
-               (offset-seconds
-                 (cond
-                   (sign-pos
-                    (let ((oh (%digits rest (1+ sign-pos) (+ sign-pos 3)))
-                          (om (or (%digits rest (+ sign-pos 4) (+ sign-pos 6)) 0)))
-                      (and oh (* (if (char= (char rest sign-pos) #\-) -1 1)
-                                 (+ (* oh 3600) (* om 60))))))
-                   (t 0))))
-          (when offset-seconds
-            ;; ENCODE-UNIVERSAL-TIME rejects second 60; clamp the leap second.
-            (- (encode-universal-time (min second 59) minute hour day month year 0)
-               offset-seconds)))))))
+  "STRING as a universal time (whole seconds), or NIL if it is not an RFC 3339
+   instant. Parsing is datetime-protocol:parse-rfc3339; an invalid value is
+   NIL, so the interrupt never expires on it (see INTERRUPT-EXPIRED-P)."
+  (when (stringp string)
+    (handler-case
+        (+ (datetime-protocol:instant-seconds
+            (datetime-protocol:zoned-moment-to-instant
+             (datetime-protocol:parse-rfc3339 string)))
+           +unix-epoch-universal-time+)
+      (datetime-protocol:datetime-error () nil))))
 
 (defun interrupt-expired-p (interrupt &optional (now (get-universal-time)))
   "Has INTERRUPT's expiresAt passed? NIL when it declares no expiry, and NIL
