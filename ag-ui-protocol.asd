@@ -1,7 +1,7 @@
 (defsystem "ag-ui-protocol"
   :version "0.4.2"
   :description "CLOS AG-UI protocol — typed agent↔UI events (not JSON-RPC)"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("json-protocol" "json-backend-jzon" "encoding-protocol" "sse-protocol"
                "serdes-protocol" "schema-protocol" "schema-protocol-json"
@@ -27,7 +27,7 @@
 (defsystem "ag-ui-protocol/client"
   :version "0.1.0"
   :description "AG-UI client runtime — verify event ordering, reduce to messages + state"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ag-ui-protocol" "json-patch")
   :serial t
@@ -42,7 +42,7 @@
 (defsystem "ag-ui-protocol/capability"
   :version "0.1.0"
   :description "capability-protocol ↔ AG-UI AgentCapabilities adapters"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ag-ui-protocol" "capability-protocol")
   :serial t
@@ -56,7 +56,7 @@
 (defsystem "ag-ui-protocol/proto"
   :version "0.4.1"
   :description "Official @ag-ui/proto Event oneof encode/decode for ag-ui-protocol"
-  :author "egao1980"
+  :author "Nikolai Matiushev"
   :license "MIT"
   :depends-on ("ag-ui-protocol"
                (:version "protobuf-protocol" "0.2.0")
