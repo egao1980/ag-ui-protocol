@@ -1,5 +1,5 @@
 (defsystem "ag-ui-protocol"
-  :version "0.4.2"
+  :version "0.4.3"
   :description "CLOS AG-UI protocol — typed agent↔UI events (not JSON-RPC)"
   :author "Nikolai Matiushev"
   :license "MIT"

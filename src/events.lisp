@@ -104,7 +104,9 @@
 
 (defun decode-ag-ui-sse-stream (source &key (format :json) on-event)
   "Parse an event-stream of AG-UI JSON events. Returns a list of CLOS events.
-   SOURCE may be a stream or a string. ON-EVENT fires as each event is read."
+   SOURCE may be a stream or a string. ON-EVENT fires as each event is read.
+   Events with empty data (a bare `data:` line, dispatched per WHATWG) carry
+   no AG-UI event and are skipped."
   (unless (eq format :json)
     (error 'ag-ui-error
            :message "decode-ag-ui-sse-stream is JSON-only; use decode-ag-ui-framed"))
@@ -112,10 +114,11 @@
            (let ((out '()))
              (sse-protocol:map-sse-events
               (lambda (ev)
-                (let ((decoded (decode-ag-ui-event (sse-protocol:sse-event-data ev)
-                                                   :format :json)))
-                  (when on-event (funcall on-event decoded))
-                  (push decoded out)))
+                (let ((data (sse-protocol:sse-event-data ev)))
+                  (when (plusp (length data))
+                    (let ((decoded (decode-ag-ui-event data :format :json)))
+                      (when on-event (funcall on-event decoded))
+                      (push decoded out)))))
               src)
              (nreverse out))))
     (if (stringp source)
