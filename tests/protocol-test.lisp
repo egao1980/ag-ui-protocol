@@ -180,6 +180,24 @@
     (ok (typep (second events) 'ag-ui-protocol:unknown-ag-ui-event))
     (ok (typep (third events) 'ag-ui-protocol:run-finished-event))))
 
+(deftest empty-data-event-is-skipped
+  ;; sse-protocol delivers a bare `data:` block with data "" (WHATWG); it is no JSON.
+  (let* ((seen 0)
+         (events (ag-ui-protocol:decode-ag-ui-sse-stream
+                  (concatenate
+                   'string
+                   "data: {\"type\":\"RUN_STARTED\",\"threadId\":\"t\",\"runId\":\"r\"}"
+                   (string #\Newline) (string #\Newline)
+                   "data:" (string #\Newline) (string #\Newline)
+                   "event: ping" (string #\Newline) "data" (string #\Newline) (string #\Newline)
+                   "data: {\"type\":\"RUN_FINISHED\",\"threadId\":\"t\",\"runId\":\"r\"}"
+                   (string #\Newline) (string #\Newline))
+                  :on-event (lambda (ev) (declare (ignore ev)) (incf seen)))))
+    (ok (= 2 (length events)))
+    (ok (= 2 seen))
+    (ok (equal '("RUN_STARTED" "RUN_FINISHED")
+               (mapcar #'ag-ui-protocol:ag-ui-event-type events)))))
+
 (deftest-parametrize reasoning-event-roundtrip
     ((event type)
      ((ag-ui-protocol:make-reasoning-start-event :message-id "r1")
