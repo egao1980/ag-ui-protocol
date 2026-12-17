@@ -56,6 +56,13 @@ other 15 tagged classes signal). HTTP uses a **distinct** media type
 `application/vnd.ag-ui.event+oneof` so Accept `+proto` still means WKT.
 `make-ag-ui-app` streams length-prefixed frames via a Clack response function
 (octet writer, not `princ`). GET on the agent path returns `AgentCapabilities`.
+A body that is not JSON or not a RunAgentInput object answers 400 with a plain
+message; Accept q-values are parsed strictly (`0`–`1`, three decimals).
+
+Client reducer (`ag-ui-protocol/client`): STATE_DELTA / ACTIVITY_DELTA patches are
+bounded by `*max-patch-operations*` (1000) and `*max-patch-nodes*` (100 000 nodes
+added per patch). Over a limit, or a failing RFC 6902 operation, signals
+`state-patch-error` (an `ag-ui-error`) and leaves the state as it was.
 
 Part of [cl-stack](https://github.com/egao1980/cl-stack) agent-wire
 ([brief](https://github.com/egao1980/cl-stack/blob/main/docs/capabilities/ag-ui.md)).

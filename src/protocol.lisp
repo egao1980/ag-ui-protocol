@@ -110,17 +110,37 @@
         collect (subseq string start (or comma (length string)))
         while comma))
 
+(defun %parse-qvalue (string)
+  "RFC 9110 qvalue: 0[.ddd] or 1[.000]. Anything else is NIL. No reader."
+  (let ((s (string-trim '(#\space #\tab) string)))
+    (flet ((digits-p (from)
+             (and (<= (- (length s) from) 3)
+                  (every #'digit-char-p (subseq s from)))))
+      (cond
+        ((zerop (length s)) nil)
+        ((not (member (char s 0) '(#\0 #\1))) nil)
+        ((= 1 (length s)) (if (char= (char s 0) #\1) 1.0 0.0))
+        ((char/= (char s 1) #\.) nil)
+        ((not (digits-p 2)) nil)
+        ((char= (char s 0) #\1)
+         (and (every (lambda (c) (char= c #\0)) (subseq s 2)) 1.0))
+        (t (let ((frac (subseq s 2)))
+             (if (zerop (length frac))
+                 0.0
+                 (/ (parse-integer frac) (float (expt 10 (length frac)) 1.0)))))))))
+
 (defun %accept-q (params)
-  (let ((at (search "q=" params)))
-    (if (null at)
-        1.0
-        (let* ((rest (subseq params (+ at 2)))
-               (end (or (position #\; rest) (length rest)))
-               (n (handler-case
-                      (let ((*read-eval* nil))
-                        (read-from-string (subseq rest 0 end)))
-                    (error () nil))))
-          (if (realp n) (float n 1.0) 0.0)))))
+  "The q parameter among PARAMS (text after the media type's first ;).
+   Absent: 1.0. Malformed: 0.0."
+  (dolist (param (loop for start = 0 then (1+ semi)
+                       for semi = (position #\; params :start start)
+                       collect (subseq params start (or semi (length params)))
+                       while semi)
+                 1.0)
+    (let* ((sep (position #\= param))
+           (name (and sep (string-trim '(#\space #\tab) (subseq param 0 sep)))))
+      (when (and name (string-equal name "q"))
+        (return (or (%parse-qvalue (subseq param (1+ sep))) 0.0))))))
 
 (defun %parse-accept (header)
   (when (and header (plusp (length (string-trim '(#\space #\tab) header))))

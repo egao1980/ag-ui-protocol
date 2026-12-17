@@ -671,6 +671,36 @@
            "application/vnd.ag-ui.event+proto, application/vnd.ag-ui.event+oneof")))
   (ok (null (ag-ui-protocol:negotiate-ag-ui-format "application/json"))))
 
+(deftest accept-q-is-parsed-without-the-reader
+  (let ((name "ZZQAGUIPROBE731"))
+    (ag-ui-protocol:negotiate-ag-ui-format
+     "text/event-stream;q=zzqaguiprobe731")
+    (ok (null (find-symbol name *package*)))
+    (ok (null (find-symbol name :ag-ui-protocol)))
+    (ok (null (find-symbol name :keyword))))
+  (ok (null (ag-ui-protocol:negotiate-ag-ui-format
+             (concatenate 'string "text/event-stream;q="
+                          (make-string 20000 :initial-element #\())))
+      "a malformed q is 0, not a stack overflow")
+  (ok (null (ag-ui-protocol:negotiate-ag-ui-format "text/event-stream;q=1.5")))
+  (ok (null (ag-ui-protocol:negotiate-ag-ui-format "text/event-stream;q=0.12345")))
+  (ok (eq :json (ag-ui-protocol:negotiate-ag-ui-format "text/event-stream; Q=0.5")))
+  (ok (eq :json (ag-ui-protocol:negotiate-ag-ui-format "text/event-stream;q=1.000")))
+  (ok (eq :json (ag-ui-protocol:negotiate-ag-ui-format
+                 "application/vnd.ag-ui.event+proto;q=0.000, text/event-stream;q=0.9"))))
+
+(deftest clack-app-bad-bodies-are-400
+  (let ((app (ag-ui-protocol:make-ag-ui-app (ag-ui-protocol:make-ag-ui-agent))))
+    (dolist (body '("{not json" "[1,2]" "\"x\"" "{\"threadId\":5}"))
+      (let ((res (handler-case (funcall app (list :request-method :post
+                                                  :path-info "/"
+                                                  :raw-body body))
+                   (error (e) (list :escaped (type-of e))))))
+        (ok (eql 400 (first res)) (format nil "~s → 400, got ~s" body res))
+        (when (eql 400 (first res))
+          (let ((text (%clack-body-string (third res))))
+            (ng (search "#S(" text) "plain message, no printed struct")))))))
+
 (deftest accept-protobuf-roundtrip
   (let* ((app (ag-ui-protocol:make-ag-ui-app (ag-ui-protocol:make-ag-ui-agent)))
          (headers (let ((h (make-hash-table :test 'equal)))

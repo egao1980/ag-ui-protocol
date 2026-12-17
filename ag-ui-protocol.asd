@@ -1,5 +1,5 @@
 (defsystem "ag-ui-protocol"
-  :version "0.4.3"
+  :version "0.5.0"
   :description "CLOS AG-UI protocol — typed agent↔UI events (not JSON-RPC)"
   :author "Nikolai Matiushev"
   :license "MIT"
@@ -25,7 +25,7 @@
 ;;; stream into messages and state. Separate so a server-only consumer does not
 ;;; pay for it, and so it can take the JSON Patch dependency STATE_DELTA needs.
 (defsystem "ag-ui-protocol/client"
-  :version "0.1.0"
+  :version "0.2.0"
   :description "AG-UI client runtime — verify event ordering, reduce to messages + state"
   :author "Nikolai Matiushev"
   :license "MIT"

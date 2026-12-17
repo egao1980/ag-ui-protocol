@@ -30,6 +30,9 @@
    #:apply-event
    #:apply-events
    #:reduce-events
-   #:message-text))
+   #:message-text
+   #:state-patch-error
+   #:*max-patch-operations*
+   #:*max-patch-nodes*))
 
 (in-package #:ag-ui-client)

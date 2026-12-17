@@ -183,6 +183,51 @@
     (ok (equal "x" (gethash "a" (gethash "nested"
                                          (ag-ui-client:agent-state-value state)))))))
 
+(defun %self-copies (n)
+  (loop repeat n
+        collect (ag-ui-protocol:json-object "op" "copy" "from" "/a" "path" "/a/-")))
+
+(deftest state-delta-growth-is-bounded
+  (let* ((start (ag-ui-protocol:json-object "a" (vector 1)))
+         (state (ag-ui-client:make-agent-state :value start)))
+    (ok (signals (ag-ui-client:apply-event
+                  state (ag-ui-protocol:make-state-delta-event
+                         :delta (%self-copies 30)))
+                 'ag-ui-client:state-patch-error))
+    (ok (eq start (ag-ui-client:agent-state-value state)) "state unchanged")
+    (ok (typep (make-condition 'ag-ui-client:state-patch-error)
+               'ag-ui-protocol:ag-ui-error))
+    (let ((ag-ui-client:*max-patch-operations* 5))
+      (ok (signals (ag-ui-client:apply-event
+                    state (ag-ui-protocol:make-state-delta-event
+                           :delta (loop repeat 6
+                                        collect (ag-ui-protocol:json-object
+                                                 "op" "test" "path" "/a/0" "value" 1))))
+                   'ag-ui-client:state-patch-error)))
+    (ag-ui-client:apply-event
+     state (ag-ui-protocol:make-state-delta-event :delta (%self-copies 3)))
+    (ok (= 4 (length (gethash "a" (ag-ui-client:agent-state-value state))))
+        "small copies still apply")))
+
+(deftest patch-errors-are-ag-ui-errors
+  (let* ((start (ag-ui-protocol:json-object "a" 1))
+         (state (ag-ui-client:make-agent-state :value start)))
+    (ok (signals (ag-ui-client:apply-event
+                  state (ag-ui-protocol:make-state-delta-event
+                         :delta (list (ag-ui-protocol:json-object
+                                       "op" "remove" "path" "/missing"))))
+                 'ag-ui-client:state-patch-error))
+    (ok (eq start (ag-ui-client:agent-state-value state))))
+  (let ((state (ag-ui-client:reduce-events
+                (%run (ag-ui-protocol:make-activity-snapshot-event
+                       :message-id "a1" :activity-type "PLAN"
+                       :content (ag-ui-protocol:json-object "a" (vector 1)))))))
+    (ok (signals (ag-ui-client:apply-event
+                  state (ag-ui-protocol:make-activity-delta-event
+                         :message-id "a1" :activity-type "PLAN"
+                         :patch (%self-copies 30)))
+                 'ag-ui-client:state-patch-error))))
+
 (deftest state-snapshot-replaces-rather-than-merges
   (let ((state (ag-ui-client:reduce-events
                 (%run (ag-ui-protocol:make-state-snapshot-event
