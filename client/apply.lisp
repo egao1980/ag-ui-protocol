@@ -179,6 +179,83 @@
 
 ;;; State
 
+(define-condition state-patch-error (ag-ui:ag-ui-error)
+  ()
+  (:documentation
+   "A STATE_DELTA or ACTIVITY_DELTA patch was rejected: it failed (RFC 6902) or
+    went over *MAX-PATCH-OPERATIONS* / *MAX-PATCH-NODES*. The state is left
+    as it was."))
+
+(defvar *max-patch-operations* 1000
+  "Most JSON Patch operations one delta event may carry.")
+
+(defvar *max-patch-nodes* 100000
+  "Most JSON nodes one delta event may add (add, replace and copy values),
+   so a self-copying patch cannot double the document without bound.")
+
+(defun %count-nodes (value budget)
+  "JSON nodes in VALUE, counted up to BUDGET + 1 and no further: the walk
+   costs O(BUDGET) even on a shared (DAG) document."
+  (let ((count 0)
+        (seen 1)
+        (stack (list value)))
+    (flet ((visit (child)
+             ;; SEEN = nodes counted or waiting on the stack.
+             (when (> seen budget)
+               (return-from %count-nodes (1+ budget)))
+             (incf seen)
+             (push child stack)))
+      (loop while stack
+            do (let ((node (pop stack)))
+                 (incf count)
+                 (cond ((hash-table-p node)
+                        (maphash (lambda (k v)
+                                   (declare (ignore k))
+                                   (visit v))
+                                 node))
+                       ((and (vectorp node) (not (stringp node)))
+                        (loop for v across node do (visit v)))
+                       ((consp node)
+                        (dolist (v node) (visit v)))))))
+    count))
+
+(defun %patch-op-value (document operation)
+  "The value OPERATION brings into the document, or NIL for none."
+  (let ((op (gethash "op" operation)))
+    (cond ((member op '("add" "replace") :test #'equal)
+           (gethash "value" operation))
+          ((equal op "copy")
+           (patch:pointer-get document
+                              (patch:parse-pointer (gethash "from" operation))))
+          (t nil))))
+
+(defun %apply-bounded-patch (document operations)
+  "Apply OPERATIONS to DOCUMENT within the limits; return the new document.
+   Signals STATE-PATCH-ERROR and leaves DOCUMENT untouched otherwise."
+  (let ((ops (coerce operations 'list))
+        (limit *max-patch-nodes*))
+    (when (> (length ops) *max-patch-operations*)
+      (error 'state-patch-error
+             :message (format nil "patch has ~d operations; the limit is ~d"
+                              (length ops) *max-patch-operations*)))
+    (handler-case
+        (let ((result document)
+              (added 0))
+          (dolist (operation ops result)
+            (let ((next (patch:apply-operation result operation)))
+              (when (hash-table-p operation)
+                (incf added (%count-nodes (%patch-op-value result operation)
+                                          (- limit added)))
+                (when (> added limit)
+                  (error 'state-patch-error
+                         :message (format nil "patch adds more than ~d JSON nodes"
+                                          limit))))
+              (setf result next))))
+      (patch:json-patch-error (c)
+        (error 'state-patch-error
+               :message (format nil "patch rejected: ~a"
+                                (patch:json-patch-error-message c)))))))
+
 (defmethod apply-event ((state agent-state) (event ag-ui:state-snapshot-event))
   ;; A snapshot replaces rather than merges — it is the resynchronisation point.
   (setf (agent-state-value state) (ag-ui:state-snapshot-value event))
@@ -186,8 +263,8 @@
 
 (defmethod apply-event ((state agent-state) (event ag-ui:state-delta-event))
   (setf (agent-state-value state)
-        (patch:apply-patch (agent-state-value state)
-                           (coerce (ag-ui:state-delta-patch event) 'list)))
+        (%apply-bounded-patch (agent-state-value state)
+                              (ag-ui:state-delta-patch event)))
   state)
 
 (defmethod apply-event ((state agent-state) (event ag-ui:messages-snapshot-event))
@@ -233,8 +310,8 @@
   (let ((message (%find-message state (ag-ui:text-message-id event))))
     (when message
       (setf (ag-ui:ag-ui-message-content message)
-            (patch:apply-patch (ag-ui:ag-ui-message-content message)
-                               (coerce (ag-ui:activity-patch event) 'list)))))
+            (%apply-bounded-patch (ag-ui:ag-ui-message-content message)
+                                  (ag-ui:activity-patch event)))))
   state)
 
 ;;; Entry points

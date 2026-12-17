@@ -41,25 +41,38 @@
     ((listp seq) seq)
     (t (list seq))))
 
+(defun %schema-issue-text (issue)
+  (format nil "~@[~{~a~^.~}: ~]~a"
+          (ignore-errors (stack-schema:schema-issue-path issue))
+          (or (ignore-errors (stack-schema:schema-issue-message issue))
+              "invalid value")))
+
 (defun %schema-error (c)
-  (error 'ag-ui-error
-         :message (or (ignore-errors
-                        (princ-to-string
-                         (first (stack-schema:schema-validation-error-issues c))))
-                      (princ-to-string c))))
+  (let ((issue (and (typep c 'stack-schema:schema-validation-error)
+                    (first (stack-schema:schema-validation-error-issues c)))))
+    (error 'ag-ui-error
+           :message (if issue
+                        (%schema-issue-text issue)
+                        (or (ignore-errors (stack-schema:schema-error-message c))
+                            "invalid input")))))
 
 (defun encode-run-agent-input (input)
   (stack-schema:dump input))
 
 (defun decode-run-agent-input (source)
-  (handler-case
-      (stack-schema:parse
-       'run-agent-input
-       (if (or (hash-table-p source) (listp source))
-           source
-           (decode-json (%source-string source))))
-    (stack-schema:schema-validation-error (c)
-      (%schema-error c))))
+  "Parse RunAgentInput. Bad JSON or a value that is not a RunAgentInput object
+   signals AG-UI-ERROR with a plain message."
+  (let ((json (if (or (hash-table-p source) (listp source))
+                  source
+                  (handler-case (decode-json (%source-string source))
+                    (json-protocol:json-error ()
+                      (error 'ag-ui-error
+                             :message "request body is not valid JSON"))))))
+    (unless (or (hash-table-p json) (listp json))
+      (error 'ag-ui-error :message "RunAgentInput must be a JSON object"))
+    (handler-case (stack-schema:parse 'run-agent-input json)
+      (stack-schema:schema-error (c)
+        (%schema-error c)))))
 
 (defun ag-ui-json-schema (schema &key (draft :draft-07))
   "Draft-07 JSON Schema for a model (events, RunAgentInput, tools, …)."
