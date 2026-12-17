@@ -16,10 +16,18 @@
    The inverse of %MAKE. Optional fields are deliberately left unbound so DUMP
    omits them rather than emitting null, which makes a bare accessor call unsafe
    on any field a producer may skip. Reducers and transforms should read
-   optional fields through this."
-  (and (slot-exists-p event slot-name)
-       (slot-boundp event slot-name)
-       (slot-value event slot-name)))
+   optional fields through this.
+
+   SLOT-NAME is the field's slot symbol or a keyword naming it (:CONTENT,
+   :TOOL-CALLS, :PARENT-MESSAGE-ID): code outside this package uses the
+   keyword. An unknown name is NIL."
+  (let ((slot (if (keywordp slot-name)
+                  (find-symbol (symbol-name slot-name) '#:ag-ui-protocol)
+                  slot-name)))
+    (and slot
+         (slot-exists-p event slot)
+         (slot-boundp event slot)
+         (slot-value event slot))))
 
 ;;; Roles: developer, system, assistant, user, tool, activity, reasoning.
 ;;; ACTIVITY-TYPE applies to activity messages, ERROR to failed tool results,

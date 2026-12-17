@@ -27,7 +27,7 @@
   (copy-list (%messages state)))
 
 (defun message-text (message)
-  (let ((content (ag-ui:event-field message 'ag-ui::content)))
+  (let ((content (ag-ui:event-field message :content)))
     (if (stringp content) content "")))
 
 (defun %find-message (state id)
@@ -93,7 +93,7 @@
 
 (defmethod apply-event ((state agent-state) (event ag-ui:text-message-start-event))
   (%ensure-message state (ag-ui:text-message-id event)
-                   :role (or (ag-ui:event-field event 'ag-ui::role) "assistant"))
+                   :role (or (ag-ui:event-field event :role) "assistant"))
   state)
 
 (defmethod apply-event ((state agent-state) (event ag-ui:text-message-content-event))
@@ -110,7 +110,7 @@
    "function" (ag-ui:json-object "name" (or name "") "arguments" "")))
 
 (defun %message-tool-calls (message)
-  (coerce (or (ag-ui:event-field message 'ag-ui::tool-calls) #()) 'list))
+  (coerce (or (ag-ui:event-field message :tool-calls) #()) 'list))
 
 (defun %set-tool-calls (message calls)
   (setf (ag-ui:ag-ui-message-tool-calls message) (coerce calls 'vector)))
@@ -122,7 +122,7 @@
       (when hit (return (values hit message))))))
 
 (defmethod apply-event ((state agent-state) (event ag-ui:tool-call-start-event))
-  (let* ((parent-id (or (ag-ui:event-field event 'ag-ui::parent-message-id)
+  (let* ((parent-id (or (ag-ui:event-field event :parent-message-id)
                         (format nil "asst-~a" (ag-ui:tool-call-id event))))
          (message (%ensure-message state parent-id :role "assistant")))
     (%set-tool-calls message
@@ -144,7 +144,7 @@
   (%append-message state
                    (ag-ui:make-ag-ui-message
                     :id (ag-ui:text-message-id event)
-                    :role (or (ag-ui:event-field event 'ag-ui::role) "tool")
+                    :role (or (ag-ui:event-field event :role) "tool")
                     :tool-call-id (ag-ui:tool-call-id event)
                     :content (ag-ui:tool-call-result-content event)))
   state)

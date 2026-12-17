@@ -328,6 +328,7 @@
            #:make-ag-ui-app
            #:last-user-text
            #:*ag-ui-emit*
-           #:ag-ui-emit))
+           #:ag-ui-emit
+           #:+ag-ui-oneof-event-types+))
 
 (in-package #:ag-ui-protocol)

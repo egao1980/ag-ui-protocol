@@ -78,28 +78,6 @@
   (error 'ag-ui-error
          :message "serve-ag-ui needs ag-ui-backend-sse (or protobuf)"))
 
-(defun %slurp-raw-body (raw)
-  (cond
-    ((null raw) "")
-    ((stringp raw) raw)
-    ((and (vectorp raw) (not (stringp raw)))
-     (encoding-protocol:decode raw))
-    ((streamp raw)
-     (if (ignore-errors
-           (let ((et (stream-element-type raw)))
-             (and et (subtypep et 'character))))
-         (with-output-to-string (out)
-           (loop for c = (read-char raw nil :eof)
-                 until (eq c :eof)
-                 do (write-char c out)))
-         (let ((bytes (make-array 0 :element-type '(unsigned-byte 8)
-                                     :adjustable t :fill-pointer 0)))
-           (loop for b = (read-byte raw nil :eof)
-                 until (eq b :eof)
-                 do (vector-push-extend b bytes))
-           (encoding-protocol:decode bytes))))
-    (t (princ-to-string raw))))
-
 (defparameter +ag-ui-sse-media-type+ "text/event-stream")
 (defparameter +ag-ui-proto-media-type+ "application/vnd.ag-ui.event+proto")
 (defparameter +ag-ui-oneof-media-type+ "application/vnd.ag-ui.event+oneof")
@@ -259,61 +237,103 @@
                          :http-binary (or (%wkt-available-p)
                                           (%oneof-available-p))))))
 
-(defun make-ag-ui-app (agent &key (path "/") (event-format :negotiate))
+(defun %json-content-type-p (env)
+  "True when ENV's Content-Type is application/json (parameters allowed)."
+  (let ((value (getf env :content-type)))
+    (and (stringp value)
+         (let ((type (handler-case (mime-protocol:parse-media-type value)
+                       (mime-protocol:mime-parse-error () nil))))
+           (and type
+                (string-equal "application" (mime-protocol:media-type-type type))
+                (string-equal "json" (mime-protocol:media-type-subtype type)))))))
+
+(defun %capabilities-response (agent)
+  (list 200
+        '(:content-type "application/json; charset=utf-8")
+        (list (encode-json
+               (encode-agent-capabilities (%app-capabilities agent))))))
+
+(defun %run-response (agent env event-format max-body-bytes)
+  "The answer to a POST: 415 unless application/json, the body read with
+HTTP-SERVER-PROTOCOL:REQUEST-BODY-TEXT (413 past MAX-BODY-BYTES, 400, 415),
+then the run as an event stream in the negotiated format."
+  (block run
+    (unless (%json-content-type-p env)
+      (return-from run
+        '(415 (:content-type "text/plain; charset=utf-8")
+          ("Content-Type must be application/json"))))
+    (let ((body (handler-case
+                    (http-server-protocol:request-body-text env :max-bytes max-body-bytes)
+                  (http-server-protocol:request-body-error (c)
+                    (return-from run
+                      (http-server-protocol:request-body-error-response c))))))
+      (handler-case
+          (let* ((accept (%env-header env "accept"))
+                 (format (ecase event-format
+                           (:negotiate (negotiate-ag-ui-format accept))
+                           (:json :json)
+                           (:protobuf
+                            (if (%wkt-available-p) :protobuf nil))
+                           (:oneof
+                            (if (%oneof-available-p) :oneof nil))))
+                 (input (decode-run-agent-input body)))
+            (cond
+              ((eq format :protobuf)
+               (%clack-binary-response
+                200
+                (list :content-type +ag-ui-proto-media-type+
+                      :cache-control "no-cache")
+                (%stream-framed-events agent input #'encode-ag-ui-framed)))
+              ((eq format :oneof)
+               (%clack-binary-response
+                200
+                (list :content-type +ag-ui-oneof-media-type+
+                      :cache-control "no-cache")
+                (%stream-framed-events agent input #'encode-ag-ui-framed-oneof)))
+              ((eq format :json)
+               (list 200
+                     '(:content-type "text/event-stream; charset=utf-8"
+                       :cache-control "no-cache")
+                     (lambda (stream)
+                       (run-agent agent input
+                                  :on-event
+                                  (lambda (ev)
+                                    (write-string (encode-ag-ui-sse ev) stream)
+                                    (force-output stream))))))
+              (t
+               '(406 (:content-type "text/plain; charset=utf-8")
+                 ("not acceptable")))))
+        (ag-ui-error (c)
+          (list 400
+                '(:content-type "application/json; charset=utf-8")
+                (list (encode-json
+                       (json-object "error" (ag-ui-error-message c))))))))))
+
+(defun make-ag-ui-app (agent &key (path "/") (event-format :negotiate)
+                               allowed-hosts allowed-origins
+                               (max-body-bytes nil max-body-bytes-p))
   "Clack app: POST PATH with RunAgentInput JSON → event stream.
    GET PATH → AgentCapabilities JSON.
-   EVENT-FORMAT is :negotiate (Accept), :json, :protobuf (WKT), or :oneof."
-  (lambda (env)
-    (let ((req-path (or (getf env :path-info) "/"))
-          (method (getf env :request-method)))
-      (cond
-        ((and (eq method :get) (string= req-path path))
-         (list 200
-               '(:content-type "application/json; charset=utf-8")
-               (list (encode-json
-                      (encode-agent-capabilities (%app-capabilities agent))))))
-        ((and (eq method :post) (string= req-path path))
-         (handler-case
-             (let* ((accept (%env-header env "accept"))
-                    (format (ecase event-format
-                              (:negotiate (negotiate-ag-ui-format accept))
-                              (:json :json)
-                              (:protobuf
-                               (if (%wkt-available-p) :protobuf nil))
-                              (:oneof
-                               (if (%oneof-available-p) :oneof nil))))
-                    (input (decode-run-agent-input
-                            (%slurp-raw-body (getf env :raw-body)))))
-               (cond
-                 ((eq format :protobuf)
-                  (%clack-binary-response
-                   200
-                   (list :content-type +ag-ui-proto-media-type+
-                         :cache-control "no-cache")
-                   (%stream-framed-events agent input #'encode-ag-ui-framed)))
-                 ((eq format :oneof)
-                  (%clack-binary-response
-                   200
-                   (list :content-type +ag-ui-oneof-media-type+
-                         :cache-control "no-cache")
-                   (%stream-framed-events agent input #'encode-ag-ui-framed-oneof)))
-                 ((eq format :json)
-                  (list 200
-                        '(:content-type "text/event-stream; charset=utf-8"
-                          :cache-control "no-cache")
-                        (lambda (stream)
-                          (run-agent agent input
-                                     :on-event
-                                     (lambda (ev)
-                                       (write-string (encode-ag-ui-sse ev) stream)
-                                       (force-output stream))))))
-                 (t
-                  '(406 (:content-type "text/plain; charset=utf-8")
-                    ("not acceptable")))))
-           (ag-ui-error (c)
-             (list 400
-                   '(:content-type "application/json; charset=utf-8")
-                   (list (encode-json
-                          (json-object "error" (ag-ui-error-message c))))))))
-        (t
-         '(404 (:content-type "text/plain; charset=utf-8") ("not found")))))))
+   EVENT-FORMAT is :negotiate (Accept), :json, :protobuf (WKT), or :oneof.
+   Refused before the agent runs (0.6.0): another path or method (404); a
+   Host or Origin that does not name the server (403; ALLOWED-HOSTS and
+   ALLOWED-ORIGINS as MIDDLEWARE-CORS:WRAP-ORIGIN-GUARD: loopback names by
+   default); a POST that is not application/json (415); a body over
+   MAX-BODY-BYTES octets (413; default HTTP-SERVER-PROTOCOL:*MAX-REQUEST-BODY-BYTES*
+   when the request comes, NIL = no limit) or one that does not decode (400,
+   415). In-process callers send Host and Content-Type."
+  (let ((guarded
+          (middleware-cors:wrap-origin-guard
+           (lambda (env)
+             (if (eq (getf env :request-method) :get)
+                 (%capabilities-response agent)
+                 (%run-response agent env event-format
+                                (if max-body-bytes-p
+                                    max-body-bytes
+                                    http-server-protocol:*max-request-body-bytes*))))
+           :allowed-hosts allowed-hosts :allowed-origins allowed-origins)))
+    (lambda (env)
+      (if (and (member (getf env :request-method) '(:get :post))
+               (string= (or (getf env :path-info) "/") path))
+          (funcall guarded env)
+          '(404 (:content-type "text/plain; charset=utf-8") ("not found"))))))
