@@ -589,6 +589,30 @@
                           "TEXT_MESSAGE_END" "RUN_FINISHED"))
                seen))))
 
+(defun %app-env (method &key (path "/") body (host "127.0.0.1") origin
+                          (content-type "application/json") accept)
+  "A Clack env for the app: Host 127.0.0.1 and Content-Type application/json
+unless given (NIL leaves a header out)."
+  (let ((headers (make-hash-table :test 'equal)))
+    (when host (setf (gethash "host" headers) host))
+    (when origin (setf (gethash "origin" headers) origin))
+    (when accept (setf (gethash "accept" headers) accept))
+    (when content-type (setf (gethash "content-type" headers) content-type))
+    (append (list :request-method method :path-info path :headers headers)
+            (when content-type (list :content-type content-type))
+            (when body (list :raw-body body)))))
+
+(defun %run-input-json (&optional (text "yo"))
+  (ag-ui-protocol:encode-json
+   (ag-ui-protocol:encode-run-agent-input
+    (ag-ui-protocol:make-run-agent-input
+     :thread-id "t" :run-id "r"
+     :messages (list (ag-ui-protocol:make-ag-ui-message
+                      :id "u" :role "user" :content text))))))
+
+(defun %status (app env)
+  (first (ag-ui-protocol:invoke-ag-ui-app app env)))
+
 (defun %clack-body-string (body)
   (cond
     ((functionp body)
@@ -606,9 +630,7 @@
                   :thread-id "t" :run-id "r"
                   :messages (list (ag-ui-protocol:make-ag-ui-message
                                    :id "u" :role "user" :content "yo"))))))
-         (res (funcall app (list :request-method :post
-                                 :path-info "/"
-                                 :raw-body body)))
+         (res (funcall app (%app-env :post :body body)))
          (status (first res))
          (headers (second res))
          (wire (%clack-body-string (third res)))
@@ -639,6 +661,85 @@
                (mapcar #'ag-ui-protocol:ag-ui-event-type events)))
     (ok (equal '("RUN_FINISHED" "RUN_STARTED") emitted))))
 
+(deftest clack-app-refuses-cross-site-requests
+  "#22: Host / Origin guard (middleware-cors WRAP-ORIGIN-GUARD), 403 before
+the agent runs; GET too."
+  (let* ((runs 0)
+         (agent (ag-ui-protocol:make-ag-ui-agent
+                 :handler (lambda (input)
+                            (declare (ignore input))
+                            (incf runs)
+                            nil)))
+         (app (ag-ui-protocol:make-ag-ui-app agent)))
+    (dolist (case '((:post :origin "http://evil.example")
+                    (:post :host "evil.example")
+                    (:post :host nil)
+                    (:get :origin "http://evil.example")
+                    (:get :host "rebound.example:8080")))
+      (let ((status (%status app (apply #'%app-env (first case)
+                                        :body (%run-input-json) (rest case)))))
+        (ok (eql 403 status) (format nil "~s -> 403, got ~s" case status))))
+    (ok (zerop runs) "the agent never ran")
+    (ok (eql 200 (%status app (%app-env :post :body (%run-input-json)
+                                        :origin "http://127.0.0.1")))
+        "a same-host Origin passes")
+    (ok (eql 200 (%status (ag-ui-protocol:make-ag-ui-app
+                           agent :allowed-hosts '("agent.example"))
+                          (%app-env :get :host "agent.example")))
+        ":allowed-hosts lets a named host in")
+    (ok (eql 200 (%status (ag-ui-protocol:make-ag-ui-app
+                           agent :allowed-origins '("https://ui.example"))
+                          (%app-env :post :body (%run-input-json)
+                                    :origin "https://ui.example")))
+        ":allowed-origins lets a named origin in")))
+
+(deftest clack-app-wants-json
+  "#22: a POST that is not application/json is 415."
+  (let ((app (ag-ui-protocol:make-ag-ui-app (ag-ui-protocol:make-ag-ui-agent))))
+    (dolist (type '("text/plain" "application/x-www-form-urlencoded" nil))
+      (let ((status (%status app (%app-env :post :body (%run-input-json)
+                                           :content-type type))))
+        (ok (eql 415 status) (format nil "~s -> 415, got ~s" type status))))
+    (ok (eql 200 (%status app (%app-env :post :body (%run-input-json)
+                                        :content-type "application/json; charset=utf-8")))
+        "parameters are allowed")))
+
+(deftest clack-app-caps-the-body
+  "#22: a body over :max-body-bytes (default
+HTTP-SERVER-PROTOCOL:*MAX-REQUEST-BODY-BYTES*) is 413; NIL is no limit."
+  (let ((agent (ag-ui-protocol:make-ag-ui-agent))
+        (body (%run-input-json (make-string 200 :initial-element #\a))))
+    (ok (eql 413 (%status (ag-ui-protocol:make-ag-ui-app agent :max-body-bytes 64)
+                          (%app-env :post :body body)))
+        ":max-body-bytes 64 -> 413")
+    (ok (eql 413 (let ((http-server-protocol:*max-request-body-bytes* 64))
+                   (%status (ag-ui-protocol:make-ag-ui-app agent)
+                            (%app-env :post :body body))))
+        "the special is the default")
+    (ok (eql 200 (let ((http-server-protocol:*max-request-body-bytes* 64))
+                   (%status (ag-ui-protocol:make-ag-ui-app agent :max-body-bytes nil)
+                            (%app-env :post :body body))))
+        "NIL: no limit")))
+
+(deftest client-uses-only-exported-symbols
+  "#23: the client and capability systems use only what ag-ui-protocol
+exports: no pkg::name of it in their sources."
+  (dolist (file (append (directory (asdf:system-relative-pathname
+                                    "ag-ui-protocol" "client/*.lisp"))
+                        (directory (asdf:system-relative-pathname
+                                    "ag-ui-protocol" "capability/*.lisp"))))
+    (let ((text (uiop:read-file-string file)))
+      (dolist (prefix '("ag-ui::" "ag-ui-protocol::" "stack-ag-ui::"))
+        (ok (null (search prefix text :test #'char-equal))
+            (format nil "~a has no ~a" (file-namestring file) prefix)))))
+  (let ((message (ag-ui-protocol:make-ag-ui-message :id "m" :role "user" :content "hi")))
+    (ok (equal "hi" (ag-ui-protocol:event-field message :content))
+        "event-field takes a keyword")
+    (ok (null (ag-ui-protocol:event-field message :tool-calls))
+        "an omitted field is NIL")
+    (ok (null (ag-ui-protocol:event-field message :no-such-field))
+        "an unknown field is NIL")))
+
 (deftest clack-app-404
   (let ((app (ag-ui-protocol:make-ag-ui-app (ag-ui-protocol:make-ag-ui-agent)
                                            :path "/run")))
@@ -648,7 +749,7 @@
   (let* ((app (ag-ui-protocol:make-ag-ui-app
                (ag-ui-protocol:make-ag-ui-agent :name "desk")
                :path "/run"))
-         (res (funcall app (list :request-method :get :path-info "/run")))
+         (res (funcall app (%app-env :get :path "/run")))
          (caps (ag-ui-protocol:decode-agent-capabilities (first (third res)))))
     (ok (= 200 (first res)))
     (ok (equal "desk" (ag-ui-protocol:identity-name
@@ -692,9 +793,7 @@
 (deftest clack-app-bad-bodies-are-400
   (let ((app (ag-ui-protocol:make-ag-ui-app (ag-ui-protocol:make-ag-ui-agent))))
     (dolist (body '("{not json" "[1,2]" "\"x\"" "{\"threadId\":5}"))
-      (let ((res (handler-case (funcall app (list :request-method :post
-                                                  :path-info "/"
-                                                  :raw-body body))
+      (let ((res (handler-case (funcall app (%app-env :post :body body))
                    (error (e) (list :escaped (type-of e))))))
         (ok (eql 400 (first res)) (format nil "~s → 400, got ~s" body res))
         (when (eql 400 (first res))
@@ -713,10 +812,7 @@
                   :messages (list (ag-ui-protocol:make-ag-ui-message
                                    :role "user" :content "pb"))))))
          (res (ag-ui-protocol:invoke-ag-ui-app
-               app (list :request-method :post
-                         :path-info "/"
-                         :headers headers
-                         :raw-body body)))
+               app (%app-env :post :body body :accept (gethash "accept" headers))))
          (events (ag-ui-protocol:decode-ag-ui-framed (first (third res)))))
     (ok (= 200 (first res)))
     (ok (search "vnd.ag-ui.event+proto"
