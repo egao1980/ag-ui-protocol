@@ -622,6 +622,8 @@ unless given (NIL leaves a header out)."
     (t "")))
 
 (deftest clack-app-post-sse
+  ;; #25: the app answers with a Clack response function (a server streams
+  ;; it); INVOKE-AG-UI-APP drains it to (200 headers ("<sse text>")).
   (let* ((agent (ag-ui-protocol:make-ag-ui-agent))
          (app (ag-ui-protocol:make-ag-ui-app agent :path "/"))
          (body (ag-ui-protocol:encode-json
@@ -630,14 +632,16 @@ unless given (NIL leaves a header out)."
                   :thread-id "t" :run-id "r"
                   :messages (list (ag-ui-protocol:make-ag-ui-message
                                    :id "u" :role "user" :content "yo"))))))
-         (res (funcall app (%app-env :post :body body)))
+         (raw (funcall app (%app-env :post :body body)))
+         (res (ag-ui-protocol:invoke-ag-ui-app app (%app-env :post :body body)))
          (status (first res))
          (headers (second res))
-         (wire (%clack-body-string (third res)))
+         (wire (first (third res)))
          (events (ag-ui-protocol:decode-ag-ui-sse-stream wire)))
+    (ok (functionp raw) "a Clack response function")
     (ok (= 200 status))
     (ok (search "text/event-stream" (getf headers :content-type)))
-    (ok (functionp (third res)))
+    (ok (stringp wire) "in process: one string")
     (ok (= 5 (length events)))
     (ok (equal "yo" (ag-ui-protocol:text-message-delta (third events))))))
 

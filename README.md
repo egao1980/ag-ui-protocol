@@ -24,7 +24,10 @@ START/CONTENT/END triads so reducers only ever see one shape.
 
 Incremental handlers call `ag-ui-emit` while `*ag-ui-emit*` is bound by `run-agent`.
 If the handler never emits, a returned event list is `mapc`'d onto `:on-event` (`echo-handler`).
-`make-ag-ui-app` writes each event to the SSE stream as it is emitted (`force-output`).
+`make-ag-ui-app` answers a run with a Clack response function (`(lambda (responder) …)`),
+so any Clack server streams it: each event goes out as UTF-8 octets when it is emitted (0.6.1, #25).
+A client that hangs up makes the next write fail, which unwinds the run.
+`invoke-ag-ui-app` drains the answer in process: `(200 headers ("<sse text>"))`.
 
 Clack app (no HTTP server required to test):
 
