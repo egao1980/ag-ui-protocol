@@ -77,13 +77,19 @@
 (defsystem "ag-ui-protocol/tests"
   :depends-on ("ag-ui-protocol" "ag-ui-protocol/client"
                "ag-ui-protocol/capability" "ag-ui-protocol/proto"
-               (:version "protobuf-backend-cl-protobufs" "0.2.0") "rove")
+               (:version "protobuf-backend-cl-protobufs" "0.2.0") "rove"
+               ;; a real loopback server and client (#25)
+               (:version "http-server-backend-hunchentoot" "0.6.2")
+               (:version "http-protocol" "0.8.0")
+               (:version "http-backend-async" "0.7.0")
+               (:version "event-backend-libuv" "0.2.12"))
   :pathname "tests"
   :serial t
   :components ((:file "package")
                (:file "protocol-test")
                (:file "oneof-test")
-               (:file "client-test"))
+               (:file "client-test")
+               (:file "http-test"))
   :perform (test-op (o c)
-             (unless (symbol-call :rove :run c)
-               (error "tests failed for ~A" (component-name c)))))
+                    (unless (symbol-call :rove :run c)
+                      (error "tests failed for ~A" (component-name c)))))
