@@ -186,9 +186,16 @@
                             (encoding-protocol:decode c)))
                       chunks)))))
 
+(defun %text-content-type-p (headers)
+  (let ((value (getf headers :content-type)))
+    (and (stringp value)
+         (>= (length value) 5)
+         (string-equal "text/" value :end2 5))))
+
 (defun invoke-ag-ui-app (app env)
   "Call APP and return a materialized Clack 3-list.
-   Drains a response function (binary frames stay octets) or a body writer."
+   Drains a response function: binary frames stay octets, a text/* body
+   (the SSE JSON stream) comes back as one string."
   (let ((res (funcall app env)))
     (cond
       ((functionp res)
@@ -203,7 +210,14 @@
                         (push (subseq body start (or end (length body)))
                               chunks))
                       (values))))
-         (list status headers (list (%concat-chunks (nreverse chunks))))))
+         (let ((body (%concat-chunks (nreverse chunks))))
+           (list status headers
+                 (list (if (and (%text-content-type-p headers)
+                                (not (stringp body)))
+                           (if (zerop (length body))
+                               ""
+                               (encoding-protocol:decode body))
+                           body))))))
       ((and (consp res) (functionp (third res)))
        (list (first res) (second res)
              (list (with-output-to-string (s)
@@ -211,8 +225,10 @@
       (t res))))
 
 (defun %clack-binary-response (status headers write-fn)
-  "Clack response function. WRITE-FN receives (lambda (octets)).
-   Writes octet vectors to the responder — never PRINC (Hunchentoot footgun)."
+  "Clack response function (the delayed-response form every server takes).
+   WRITE-FN receives (lambda (octets)); each call goes out as it comes.
+   Writes octet vectors to the responder — never PRINC (Hunchentoot footgun).
+   A write that fails (the client hung up) unwinds the run."
   (lambda (responder)
     (let ((writer (funcall responder (list status headers))))
       (funcall write-fn
@@ -227,6 +243,10 @@
                :on-event
                (lambda (ev)
                  (funcall write-octets (funcall encode-frame ev))))))
+
+(defun %encode-sse-octets (event)
+  "EVENT as one SSE frame in UTF-8 octets."
+  (encoding-protocol:encode (encode-ag-ui-sse event)))
 
 (defun %app-capabilities (agent)
   (or (get-capabilities agent)
@@ -291,15 +311,13 @@ then the run as an event stream in the negotiated format."
                       :cache-control "no-cache")
                 (%stream-framed-events agent input #'encode-ag-ui-framed-oneof)))
               ((eq format :json)
-               (list 200
-                     '(:content-type "text/event-stream; charset=utf-8"
-                       :cache-control "no-cache")
-                     (lambda (stream)
-                       (run-agent agent input
-                                  :on-event
-                                  (lambda (ev)
-                                    (write-string (encode-ag-ui-sse ev) stream)
-                                    (force-output stream))))))
+               ;; #25: a Clack response function, as the binary formats; a
+               ;; (lambda (stream)) body is not one a server takes.
+               (%clack-binary-response
+                200
+                '(:content-type "text/event-stream; charset=utf-8"
+                  :cache-control "no-cache")
+                (%stream-framed-events agent input #'%encode-sse-octets)))
               (t
                '(406 (:content-type "text/plain; charset=utf-8")
                  ("not acceptable")))))
