@@ -12,7 +12,7 @@
   (ng (ag-ui-protocol:ag-ui-oneof-event-type-p "REASONING_START"))
   (ng (ag-ui-protocol:ag-ui-oneof-event-type-p "ACTIVITY_SNAPSHOT"))
   (ng (ag-ui-protocol:ag-ui-oneof-event-type-p "THINKING_START"))
-  (ok (= 21 (length ag-ui-protocol::+ag-ui-oneof-event-types+)))
+  (ok (= 21 (length ag-ui-protocol:+ag-ui-oneof-event-types+)))
   (ok (= 36 (length +upstream-event-types+))))
 
 (deftest-parametrize oneof-roundtrip
@@ -147,10 +147,7 @@
                   :messages (list (ag-ui-protocol:make-ag-ui-message
                                    :role "user" :content "oo"))))))
          (res (ag-ui-protocol:invoke-ag-ui-app
-               app (list :request-method :post
-                         :path-info "/"
-                         :headers headers
-                         :raw-body body)))
+               app (%app-env :post :body body :accept (gethash "accept" headers))))
          (events (ag-ui-protocol:decode-ag-ui-framed-oneof (first (third res)))))
     (ok (= 200 (first res)))
     (ok (search "vnd.ag-ui.event+oneof"

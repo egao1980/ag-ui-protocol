@@ -33,6 +33,16 @@ Clack app (no HTTP server required to test):
 ;; POST /  Content-Type: application/json  →  text/event-stream
 ```
 
+Refused before the agent runs (0.6.0):
+
+- a Host or Origin that does not name the server: **403** (`middleware-cors:wrap-origin-guard`; loopback names by default, `:allowed-hosts` / `:allowed-origins` as there). GET too.
+- a POST that is not `application/json`: **415**.
+- a body over `:max-body-bytes` octets: **413** (default `http-server-protocol:*max-request-body-bytes*`, 8 MiB, read when the request comes; `nil` = no limit). A body that does not decode: 400 / 415.
+
+In-process callers (tests, a mounted app) send `Host` and `Content-Type`. A server bound to a non-loopback name needs `:allowed-hosts`.
+
+`event-field` takes a keyword from outside the package (`(event-field message :content)`).
+
 `decode-ag-ui-event` tolerates event types this build does not model — they
 decode to `unknown-ag-ui-event`, which keeps the source table and re-encodes
 verbatim, so one new event from a newer producer cannot abort a run. Pass
