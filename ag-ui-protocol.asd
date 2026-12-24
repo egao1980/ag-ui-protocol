@@ -77,7 +77,8 @@
 (defsystem "ag-ui-protocol/tests"
   :depends-on ("ag-ui-protocol" "ag-ui-protocol/client"
                "ag-ui-protocol/capability" "ag-ui-protocol/proto"
-               (:version "protobuf-backend-cl-protobufs" "0.2.0") "rove"
+               (:version "protobuf-backend-cl-protobufs" "0.2.0") (:version "rove" "0.15.1")
+               (:version "rove-fixtures" "0.1.2")
                ;; a real loopback server and client (#25)
                (:version "http-server-backend-hunchentoot" "0.6.2")
                (:version "http-protocol" "0.8.0")
