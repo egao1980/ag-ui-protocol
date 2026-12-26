@@ -1,10 +1,10 @@
 (defsystem "ag-ui-protocol"
-  :version "0.6.1"
+  :version "0.6.2"
   :description "CLOS AG-UI protocol — typed agent↔UI events (not JSON-RPC)"
   :author "Nikolai Matiushev"
   :license "MIT"
-  :depends-on ("json-protocol" "json-backend-jzon" "encoding-protocol" "sse-protocol"
-               "serdes-protocol" "schema-protocol" "schema-protocol-json"
+  :depends-on ((:version "json-protocol" "0.22.0") "encoding-protocol" "sse-protocol"
+               "serdes-protocol" "schema-protocol" (:version "schema-protocol-json" "0.7.1")
                (:version "datetime-protocol" "0.5.1")
                (:version "secrets-protocol" "0.1.3") "crypto-backend-ironclad"
                ;; Host / Origin guard, request body cap (#22)
